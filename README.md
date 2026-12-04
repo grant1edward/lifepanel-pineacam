@@ -6,11 +6,22 @@ LifePanel 让松果 CAM 成为一位能用语音和镜头交流、能在不同�
 
 **LifePanel for PineaCAM is a personal assistant that speaks, sees on request, carries recent context across modes, and can ask family agents for updates.**
 
-## 0.9.6 与 OpenClaw
+## 最新版 0.9.17
+
+[发布说明](https://github.com/grant1edward/lifepanel-pineacam/releases/tag/v0.9.17) · [下载松果 CAM 安装包](https://github.com/grant1edward/lifepanel-pineacam/releases/download/v0.9.17/lifepanel_cam_v0.9.17.zip) · [历次发布](https://github.com/grant1edward/lifepanel-pineacam/releases)
+
+[查看新版演示文稿](https://github.com/grant1edward/lifepanel-pineacam/releases/download/v0.9.17/LifePanel-PineaCAM-Pitch-v0.9.17.pdf) · [下载新版演示视频](https://github.com/grant1edward/lifepanel-pineacam/releases/download/v0.9.17/LifePanel-PineaCAM-Demo-v0.9.17.mp4)
+
+- 首次打开可选简体中文或 English，支持双语语音导览，并可在设置或对话中切换语言。
+- 桌面可用唤醒词或点按小龙虾开始对话。小龙虾用不同动效提示收音和回复，语音回复可伴随文字气泡。
+- 中英文实时探索均显示实时取景。视频送帧量限制在约 12 帧每秒，探索期间释放桌面唤醒模型的内存，退出后恢复。播报缓冲按到达的音频时长调节。
+- 真机已验证持续取景与 O5 音频返回。长句播报仍可能偶有停顿。
+
+## OpenClaw 与参赛演示
 
 LifePanel 已在真机上接入实际运行的 OpenClaw Gateway。松果 CAM 负责唤醒、触控、摄像头和播放，MiniCPM-O5 负责实时语音与视觉。电脑上的 OpenClaw Gateway 运行个人小龙虾、爸爸和妈妈三个 Agent。LifePanel 通过本地工具和桥接分派个人任务与家庭提问，推理使用松果已有的 MAP 设备授权。
 
-[安装包、完整演示文稿与视频](https://github.com/grant1edward/lifepanel-pineacam/releases/tag/v0.9.6-openclaw) · [技术支持、启动方式与真机验证](OPENCLAW.md)
+[0.9.6 OpenClaw 预览版、参赛文稿与视频](https://github.com/grant1edward/lifepanel-pineacam/releases/tag/v0.9.6-openclaw) · [技术支持、启动方式与真机验证](OPENCLAW.md)
 
 现场已确认家庭页显示「OpenClaw 已连接」，开口询问爸妈周六的安排也收到了答复。现阶段的家人角色使用示例资料；OpenClaw Gateway 通过 USB/SSH 跟松果连接。同行演示时请保留配套电脑和连接。
 
@@ -28,16 +39,16 @@ LifePanel 已在真机上接入实际运行的 OpenClaw Gateway。松果 CAM 负
 ## 安装与构建
 
 - 硬件使用松果 CAM，机上需有已绑定 MAP 的 MiniCPM-O Harness，并能访问互联网。实机验证使用预装的 Harness 1.1.3。
-- 下载 [v0.9.6 安装包](https://github.com/grant1edward/lifepanel-pineacam/releases/tag/v0.9.6-openclaw) 到电脑。按下方命令传给设备并安装，把 `BOARD_IP` 换成设备地址，在 `scp` 提示时使用该设备自己的 SSH 凭据。装好后从松果首页打开 LifePanel。
+- 下载 [v0.9.17 安装包](https://github.com/grant1edward/lifepanel-pineacam/releases/download/v0.9.17/lifepanel_cam_v0.9.17.zip) 到电脑。按下方命令传给设备并安装，把 `BOARD_IP` 换成设备地址，在 `scp` 提示时使用该设备自己的 SSH 凭据。装好后从松果首页打开 LifePanel。
 - 本地运行 `python build-package.py` 可重新构建 Maix App Store 格式的 ZIP。`native/demo.json` 已随源码提供。
 - 要使用内置家庭示例，安装后在板上运行 `mkdir -p "$HOME/.local/state/lifepanel-cam"` 与 `touch "$HOME/.local/state/lifepanel-cam/desktop-family-demo"`。应用只在该标记存在、且尚无 `family-gateway.json` 时启用内置角色。
 
 ```sh
-scp lifepanel_cam_v0.9.6.zip root@BOARD_IP:/tmp/
-ssh root@BOARD_IP 'app_store_cli install /tmp/lifepanel_cam_v0.9.6.zip'
+scp lifepanel_cam_v0.9.17.zip root@BOARD_IP:/tmp/
+ssh root@BOARD_IP 'app_store_cli install /tmp/lifepanel_cam_v0.9.17.zip'
 ```
 
-安装包 SHA-256 为 `1a7de3e28e074032ee60ebeaa6423bbdb74e74c2487962c8b9b5f40dc6c076ea`。
+安装包 SHA-256 为 `f383118ee7b43f33d45a38fa874c067f54245da467697c2725b708bc39828c9f`。
 
 ## 实现
 
@@ -53,4 +64,4 @@ ssh root@BOARD_IP 'app_store_cli install /tmp/lifepanel_cam_v0.9.6.zip'
 
 ## 致谢
 
-硬件与 Harness 来自 [OpenBMB 松果 CAM](https://openbmb.cn/docs/hardware/pineacam/introduction)。Molty 小龙虾图形来自 OpenClaw，许可证见 [`native/openclaw-license.txt`](native/openclaw-license.txt)。随包提供的第三方 Python 组件在各自的 wheel 内附许可证。
+硬件与 Harness 来自 [OpenBMB 松果 CAM](https://openbmb.cn/docs/hardware/pineacam/introduction)。Molty 小龙虾图形来自 OpenClaw，许可证见 [`native/openclaw-license.txt`](native/openclaw-license.txt)。本地双语唤醒使用 [sherpa-onnx 双语关键词模型](native/wake-model/README.md)。随包提供的第三方 Python 组件在各自的 wheel 内附许可证。

@@ -4,6 +4,7 @@ from explore import HERE, STATE
 
 MANIFEST = HERE / 'app.yaml'
 GUIDE = STATE / 'guide-installation'
+LANGUAGE_SETUP = STATE / 'language-setup-installation'
 
 
 def installation_key(manifest=MANIFEST):

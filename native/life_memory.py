@@ -10,6 +10,7 @@ from threading import Thread
 from time import time
 
 from explore import STATE
+from language import LANGUAGES, VOICE_MODES, save_preference
 from personal_status import save_status
 
 BEIJING = timezone(timedelta(hours=8))
@@ -103,7 +104,7 @@ class MemoryHandler(BaseHTTPRequestHandler):
         path = '/' + self.server.secret
         action=self.path.removeprefix(path+'/')
         routes={'record','history','status','recent-remember','recent-read','family','family-reply','family-chat',
-                'personal-agent','personal-reply'}
+                'personal-agent','personal-reply','interface-language','voice-language'}
         if self.server.desktop is not None:
             routes.add('camera')
         if not self.path.startswith(path+'/') or action not in routes:
@@ -117,7 +118,15 @@ class MemoryHandler(BaseHTTPRequestHandler):
             if not isinstance(payload,dict):
                 raise ValueError('请求格式无效。')
             memory = self.server.memory
-            if action=='family':
+            if action in ('interface-language','voice-language'):
+                setting='interface' if action=='interface-language' else 'voice'
+                target=payload.get('language')
+                if target not in (LANGUAGES if setting=='interface' else VOICE_MODES):
+                    result={'ok':False,'error':'Choose a supported language.'}
+                else:
+                    preferences=save_preference(setting,target)
+                    result={'ok':True,'interface':preferences['interface'],'voice':preferences['voice']}
+            elif action=='family':
                 wait=0 if self.server.desktop is not None else 4.5
                 result=self.server.family.submit(payload.get('role'),payload.get('question'),wait=wait)
             elif action=='family-reply':
@@ -151,6 +160,8 @@ class MemoryHandler(BaseHTTPRequestHandler):
             result = {'ok':False,'error':'资料格式无效；请核对事件、日期及时间。'}
         except sqlite3.Error:
             result = {'ok':False,'error':'本机记忆暂不可用。'}
+        except OSError:
+            result = {'ok':False,'error':'本机暂时无法保存，请重试。'}
         body = json.dumps(result,ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header('Content-Type','application/json; charset=utf-8')
@@ -177,6 +188,20 @@ def tool_config(host, secret, desktop=False, personal=False):
                 'parameters':{'type':'object','properties':properties,'required':required},
                 'foreground':True,'background':False,'timeoutSeconds':6,'maxResultChars':4000}
     result = [
+        tool('set_interface_language','interface-language',
+             'Switch the visible LifePanel interface when the user explicitly asks. '
+             'Commands: 切换成英文、切换成中文、Switch to English、Switch to Chinese. '
+             'Also accept “Exchange to English” and “Exchange to Chinese”. '
+             'Use en for English menus or zh for Chinese menus. A different interface also sets the default spoken language. '
+             'Do not call for a request to speak, translate, or explain in another language.',{
+                 'language':{'type':'string','enum':list(LANGUAGES)},
+             },['language']),
+        tool('set_voice_language','voice-language',
+             'Change spoken conversation language only when the user explicitly says “用英文跟我说话”, “请说中文”, '
+             '“Speak English with me”, or “Speak Chinese”. Use en or zh. Use auto when asked to follow the menus. '
+             'Do not use for translation requests or menu language commands.',{
+                 'language':{'type':'string','enum':list(VOICE_MODES)},
+             },['language']),
         tool('record_life_event','record','记下本人明确说过的饮食或活动。已发生用 done，已确定的意向用 planned。只写本人事实，不依据画面猜测。',{
             'kind':{'type':'string','enum':['meal','activity']},
             'state':{'type':'string','enum':['planned','done']},

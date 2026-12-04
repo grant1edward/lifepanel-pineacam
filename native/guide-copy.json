@@ -1,0 +1,34 @@
+{
+  "welcome": {
+    "zh": "嗨，我是小龙虾。",
+    "en": "Hey, I'm Lobster."
+  },
+  "overview": {
+    "zh": "这是你的 LifePanel。想随口聊两句，点我就行。你也可以让我记下今天的事，或者帮你问问家里。点下一页，我们先从认识你开始。",
+    "en": "This is your LifePanel. Tap me whenever you feel like chatting. I can remember a detail from your day, or help you check in with family. Tap Next. Let's start with a little about you."
+  },
+  "profile": {
+    "zh": "今天感觉怎么样？去我的档案，给自己记一句。手边已经有背景文档的话，点背景资料，用连着同一个无线网的手机扫码上传。识别出来的档案，你可以先核对，再保存。",
+    "en": "How are you feeling today? You can jot it down in My Profile. Already have a background document? Open Background and scan the code with your phone on the same Wi-Fi. Check the suggested details before you save."
+  },
+  "memory": {
+    "zh": "中午吃了面？跟我说一声就好。一小时内，你还可以问我刚才聊了什么。要是以后也想翻到，再加一句，帮我归档。",
+    "en": "Noodles for lunch? Just tell me. You can ask me about it again within an hour. If you'd like to find it later, add, save that to my archive."
+  },
+  "explore": {
+    "zh": "手边有个东西想问我？到实时探索选语音加画面，给我看看。平时想聊，点我，或者打开语音唤醒，再叫一声小龙虾。周围太吵，就看我旁边的气泡。",
+    "en": "Got something to show me? In Explore, pick Voice plus Video and point the camera at it. For a quick chat, tap me or turn on voice wake. Somewhere noisy? You can read my reply in the bubble."
+  },
+  "language": {
+    "zh": "试着跟我说，切换成英文。看，菜单换好了！想切回来，就说，切换成中文。想换我说话的语言，到设置里选语音语言。",
+    "en": "Try saying, Switch to Chinese. See the menus change? Say, Switch to English, to go back. To change the language I speak, choose Voice language in Settings."
+  },
+  "family": {
+    "zh": "周六想跟爸妈视频？你可以问我，爸妈什么时候有空？我帮你向他们的代理问一声。也可以打开家庭，看看群里最近聊了什么。",
+    "en": "Thinking of calling Mom and Dad on Saturday? Ask me when they're free. I can check with their agents for you. You can also open Family to see what everyone's been chatting about."
+  },
+  "more": {
+    "zh": "想看看一天里的变化？打开健康，点一项示例读数看趋势。百宝商城里也能看看接下来会出的服务。忘了怎么用，回档案点使用指南。来试试吧！",
+    "en": "Curious how things change through the day? Open Health and tap a sample reading. Add-ons shows what's coming next. If you want a refresher, tap Guide in My Profile. Go on, give it a try!"
+  }
+}

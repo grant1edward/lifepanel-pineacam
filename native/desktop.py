@@ -11,17 +11,22 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, Thread
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from desk_media import needs_translation
 from explore import HERE, STATE, build_config, load_config, load_data, temporary_config
+from explore import language_change_ready
+from guide_audio import GUIDE_AUDIO
+from language import load_preferences, translate
 from life_memory import start_memory_tools, tool_config
 from personal_status import load_identity, load_status, save_value
 from recent_context import RUNTIME
 from video_runtime import prepare_harness
+from wake_words import load_wake_words
 
 PREF = STATE/'desktop-listen'
 SETTINGS = STATE/'family-gateway.json'
@@ -29,6 +34,10 @@ FAMILY_DEMO = STATE/'desktop-family-demo'
 UI = RUNTIME/'desktop.json'
 COMMAND = RUNTIME/'desktop-command'
 WAKE_READY = RUNTIME/'desktop-wake-ready'
+WAKE_SOUND = WAKE_READY.with_name(WAKE_READY.name+'-sound')
+WAKE_ARMED = RUNTIME/'desktop-wake-armed'
+WAKE_TRIGGERED = RUNTIME/'desktop-wake-triggered'
+WAKE_CAPTURE = RUNTIME/'desktop-wake-capture'
 PANEL_READY = RUNTIME/'desktop-panel-ready'
 GROUP_START = RUNTIME/'family-group-start'
 VOICE_SCOPE = 'lifepanel-desktop-voice.scope'
@@ -77,22 +86,24 @@ def demo_group():
     return [entry for entry in DEMO_GROUP if entry[0]<=elapsed]
 
 
-def demo_family_reply(role, question):
+def demo_family_reply(role, question, language='zh'):
     messages=[entry for entry in demo_group() if entry[1]==role]
+    question=question.casefold()
     for topic,phrases in (
-        ('saturday',('周六','星期六','礼拜六','周末','视频','打电话')),
-        ('recent',('最近','这两天','近况','这几天','这阵子')),
-        ('where',('在哪','在什么地方','到哪','在家')),
-        ('availability',('现在有空','现在方便','方便聊','有空吗','能聊一会')),
-        ('today',('今天','晚点','今儿')),
-        ('activity',('在做','在干','在忙','做什么','干什么','忙啥','忙什么','忙不忙','做啥','干啥')),
+        ('saturday',('周六','星期六','礼拜六','周末','视频','打电话','saturday','weekend','video call')),
+        ('recent',('最近','这两天','近况','这几天','这阵子','lately','recent','these days')),
+        ('where',('在哪','在什么地方','到哪','在家','where','at home')),
+        ('availability',('现在有空','现在方便','方便聊','有空吗','能聊一会','available','free','time to talk')),
+        ('today',('今天','晚点','今儿','today','later')),
+        ('activity',('在做','在干','在忙','做什么','干什么','忙啥','忙什么','忙不忙','做啥','干啥',
+                     'doing','up to','working on','busy')),
     ):
         if any(phrase in question for phrase in phrases):
             match=next((text for _,_,topics,text in reversed(messages) if topic in topics),None)
             if match:
-                return match
+                return translate(match,language)
             break
-    return '我这边还没有这件事的记录。'
+    return translate('我这边还没有这件事的记录。',language)
 
 
 class FamilyLink:
@@ -189,13 +200,15 @@ class FamilyLink:
         if role!='owner' and role not in self.paired:
             return None,FAMILY_NAMES[role]+'的 Agent 还没有连接。'
         now=monotonic()
+        language=load_preferences()['voice']
         for job in self.jobs.values():
-            if (job['role'],job['question'],job.get('context',''))==(role,question,context) and (job['state']=='pending' or now-job['time']<90):
+            if (job['role'],job['question'],job.get('context',''),job['language'])==(role,question,context,language) and (job['state']=='pending' or now-job['time']<90):
                 return job,None
         if sum(job['state']=='pending' for job in self.jobs.values())>=6:
             return None,'还有家庭任务在等待，请稍后再试。'
         key=uuid4().hex
-        job={'id':key,'role':role,'question':question,'state':'pending','time':now,'demo':self.demo,'announced':False}
+        job={'id':key,'role':role,'question':question,'state':'pending','time':now,'demo':self.demo,
+             'announced':False,'language':language}
         if context:
             job['context']=context
         self.jobs[key]=job
@@ -207,6 +220,8 @@ class FamilyLink:
         text=job['reply']
         if job['state']=='done' and job['role']!='owner':
             role=job['role']
+            if not needs_translation(text,'en'):
+                return translate(FAMILY_NAMES[role],'en')+' said: '+text
             if text.startswith('我'):
                 text=('她' if role=='mom' else '他')+text[1:]
             return FAMILY_NAMES[role]+'说，'+text
@@ -296,7 +311,7 @@ class FamilyLink:
                     if job['demo']:
                         if elapsed<1.3:
                             continue
-                        response={'state':'done','reply':demo_family_reply(job['role'],job['question'])}
+                        response={'state':'done','reply':demo_family_reply(job['role'],job['question'],job['language'])}
                     elif elapsed>180:
                         response={'state':'failed','error':'暂时没收到'+FAMILY_NAMES.get(job['role'],'个人助手')+'的回复。'}
                     elif accepted:
@@ -338,7 +353,10 @@ class DesktopAssistant:
         self.paused = Event()
         self.idle = Event()
         self.state = 'off'
-        self.enabled = PREF.exists()
+        try:
+            self.enabled=PREF.read_text(encoding='ascii').strip()!='off'
+        except OSError:
+            self.enabled=True
         self.last_ui = None
         self.caption = ''
         self.caption_at = 0
@@ -365,12 +383,9 @@ class DesktopAssistant:
             COMMAND.unlink(missing_ok=True)
         except OSError:
             return ''
-        if value=='toggle':
-            self.enabled=not self.enabled
-            if self.enabled:
-                PREF.touch(mode=0o600)
-            else:
-                PREF.unlink(missing_ok=True)
+        if value in ('toggle','wake-on','wake-off'):
+            self.enabled=not self.enabled if value=='toggle' else value=='wake-on'
+            PREF.write_text('on' if self.enabled else 'off',encoding='ascii')
         return value
 
     def show_caption(self, text, key):
@@ -380,6 +395,7 @@ class DesktopAssistant:
         self.caption,self.caption_id,self.caption_at=text[:600],key,monotonic()
 
     def pause(self):
+        self.idle.clear()
         self.paused.set()
         return self.idle.wait(10)
 
@@ -392,7 +408,7 @@ class DesktopAssistant:
         self.thread.join(10)
 
     def camera_tool(self, payload):
-        if not self.dialogue or self.paused.is_set():
+        if not self.dialogue or not self.audio_running():
             return {'ok':False,'error':'当前桌面语音会话已结束。'}
         mode=payload.get('mode')
         if mode not in ('snapshot','explore'):
@@ -409,40 +425,81 @@ class DesktopAssistant:
         return {'ok':False,'error':'已有一个看图请求。'}
 
     def audio_running(self):
-        return self.running.is_set() and not self.paused.is_set()
+        return self.running.is_set() and not self.paused.is_set() and not GUIDE_AUDIO.exists()
+
+    def disarm_wake(self,wake):
+        WAKE_ARMED.unlink(missing_ok=True)
+        deadline=monotonic()+.55
+        while wake is not None and wake.poll() is None and WAKE_CAPTURE.exists() and monotonic()<deadline:
+            sleep(.04)
+        if WAKE_CAPTURE.exists():
+            self.stop_child(wake)
+            WAKE_CAPTURE.unlink(missing_ok=True)
+            WAKE_READY.unlink(missing_ok=True)
+            WAKE_SOUND.unlink(missing_ok=True)
+            return None
+        return wake
+
+    def release_wake(self,wake):
+        self.disarm_wake(wake)
+        self.stop_child(wake)
+        for marker in (WAKE_TRIGGERED,WAKE_CAPTURE,WAKE_READY,WAKE_SOUND):
+            marker.unlink(missing_ok=True)
 
     def run(self):
         wake=None
         wake_started=0
         manual=False
+        previous_words=None
+        next_word_check=0
+        for marker in (WAKE_ARMED,WAKE_TRIGGERED,WAKE_CAPTURE,WAKE_READY,WAKE_SOUND):
+            marker.unlink(missing_ok=True)
         try:
             while self.running.is_set():
                 command=self.command()
+                if command=='talk':
+                    manual=True
+                elif command=='stop':
+                    manual=False
+                    WAKE_TRIGGERED.unlink(missing_ok=True)
                 if self.paused.is_set():
-                    self.stop_child(wake)
-                    wake=None
+                    if wake is not None:
+                        self.release_wake(wake)
+                        wake=None
+                    manual=False
                     self.idle.set()
                     self.publish('paused')
                     sleep(.10)
                     continue
                 self.idle.clear()
-                if command=='talk':
-                    manual=True
-                elif command=='stop' and wake is not None:
-                    self.stop_child(wake)
+                if monotonic()>=next_word_check:
+                    next_word_check=monotonic()+.75
+                    words=load_wake_words()
+                    if words!=previous_words:
+                        previous_words=words
+                        self.release_wake(wake)
+                        wake=None
+                if not self.enabled and wake is not None:
+                    self.release_wake(wake)
                     wake=None
-                if wake is not None and wake.poll()==0:
+                if GUIDE_AUDIO.exists():
+                    wake=self.disarm_wake(wake)
+                    WAKE_TRIGGERED.unlink(missing_ok=True)
+                    self.publish('paused')
+                    sleep(.10)
+                    continue
+                if WAKE_TRIGGERED.exists():
+                    WAKE_TRIGGERED.unlink(missing_ok=True)
                     manual=True
                 if manual:
-                    self.stop_child(wake)
+                    self.release_wake(wake)
                     wake=None
                     manual=False
                     self.voice()
                     continue
                 announcement=self.family.pending_announcement()
                 if announcement:
-                    self.stop_child(wake)
-                    wake=None
+                    wake=self.disarm_wake(wake)
                     key,text=announcement
                     self.say(text)
                     if self.audio_running():
@@ -453,31 +510,39 @@ class DesktopAssistant:
                 except Empty:
                     mode=''
                 if mode:
-                    self.stop_child(wake)
+                    self.release_wake(wake)
                     wake=None
                     if mode=='snapshot':
                         self.snapshot(question)
                     else:
                         self.voice('video')
                     continue
-                if not self.enabled or not PANEL_READY.exists():
-                    self.stop_child(wake)
-                    wake=None
-                    self.publish('off')
-                elif wake is None:
-                    WAKE_READY.unlink(missing_ok=True)
-                    wake=self.start_media('wake',str(WAKE_READY))
+                if self.enabled and wake is None and PANEL_READY.exists():
+                    wake=self.start_media('wake-monitor',str(WAKE_READY),str(WAKE_ARMED),
+                                          str(WAKE_TRIGGERED),str(WAKE_CAPTURE))
                     wake_started=monotonic()
-                    self.publish('starting','正在启动桌面唤醒')
-                elif wake.poll() is not None:
+                if not self.enabled or not PANEL_READY.exists():
+                    wake=self.disarm_wake(wake)
+                    self.publish('off')
+                elif wake is not None and wake.poll() is not None:
                     self.publish('error','唤醒暂不可用，点桌宠仍可说话')
-                elif WAKE_READY.exists():
-                    self.publish('waiting','叫一声「小龙虾」')
-                elif monotonic()-wake_started>8:
-                    self.stop_child(wake)
+                    if monotonic()-wake_started>4:
+                        wake=self.disarm_wake(wake)
+                        wake=None
+                elif wake is not None:
+                    WAKE_ARMED.touch(mode=0o600)
+                    if WAKE_READY.exists():
+                        sound=False
+                        with suppress(OSError):
+                            sound=time()-WAKE_SOUND.stat().st_mtime<.68
+                        self.publish('wake_sound' if sound else 'waiting')
+                    elif monotonic()-wake_started>18:
+                        self.publish('error','唤醒暂不可用，点桌宠仍可说话')
+                    else:
+                        self.publish('starting','正在启动桌面唤醒')
                 sleep(.12)
         finally:
-            self.stop_child(wake)
+            self.release_wake(wake)
             self.idle.set()
             self.publish('off')
 
@@ -508,7 +573,7 @@ class DesktopAssistant:
                 try:
                     result,_=process.communicate(timeout=.25)
                     if process.returncode==0:
-                        if action=='describe':
+                        if action in ('describe','announce'):
                             for line in result.decode('utf-8',errors='replace').splitlines():
                                 if line.startswith('LIFEPANEL_RESULT='):
                                     return line.removeprefix('LIFEPANEL_RESULT=')
@@ -521,12 +586,23 @@ class DesktopAssistant:
         return None
 
     def say(self, text, recorded=None):
-        self.show_caption(text,uuid4().hex)
+        language=load_preferences()['voice']
+        text=translate(text,language)
+        key=uuid4().hex
+        if not needs_translation(text,language):
+            self.show_caption(text,key)
         self.last_playback='playing'
-        self.publish('speaking',text)
+        self.publish('speaking')
         if recorded is None:
-            playback=self.run_media('say',text,35)
+            with TemporaryDirectory(prefix='desk-announce-',dir=RUNTIME) as folder:
+                recorded=Path(folder)/'reply.wav'
+                localized=self.run_media('announce',text,24,recorded)
+                if localized:
+                    text=localized
+                self.show_caption(text,key)
+                playback=self.run_media('play',str(recorded),22) if localized else None
         else:
+            self.show_caption(text,key)
             playback=self.run_media('play',str(recorded),22)
         self.last_playback='played' if playback is not None else 'unavailable'
         self.publish('speaking',text)
@@ -547,6 +623,10 @@ class DesktopAssistant:
                 self.say('已经拍到画面，但识别暂时没有返回。你可以再让我看一次。')
 
     def voice(self, mode='audio'):
+        while self.audio_running() and self.voice_once(mode):
+            pass
+
+    def voice_once(self, mode):
         from playout import AudioRelay
 
         config_path=None
@@ -554,15 +634,17 @@ class DesktopAssistant:
         server=None
         process=None
         failed=False
+        reconnect=False
         try:
             self.publish('camera' if mode=='video' else 'connecting')
             secret=token_urlsafe(18)
             server=start_memory_tools(self.memory,secret,self.recent,self.family,desktop=self)
             base=load_config()
+            voice_language=load_preferences()['voice']
             config=build_config(base,load_data(),self.memory.history(limit=4),
                 tool_config(server.server_port,secret,desktop=True,personal=self.family.personal),mode=mode,
                 personal_status=load_status(),personal_identity=load_identity(),recent_notes=self.recent.recent(limit=8),
-                desktop=True)
+                desktop=True,language=voice_language)
             relay=AudioRelay(base,mode)
             relay.start()
             relay.configure(config)
@@ -577,8 +659,10 @@ class DesktopAssistant:
                 try:
                     start=monotonic()
                     switch_at=None
+                    language_at=None
+                    next_language_check=0
                     caption_revision=0
-                    last_response=''
+                    last_caption_id=0
                     caption_key=uuid4().hex
                     while self.audio_running() and process.poll() is None:
                         now=monotonic()
@@ -589,20 +673,31 @@ class DesktopAssistant:
                             switch_at=now+1.2
                         if switch_at and now>=switch_at and (now-relay.last_speech>.75 or now>switch_at+6):
                             break
+                        if now>=next_language_check:
+                            next_language_check=now+.24
+                            if load_preferences()['voice']!=voice_language:
+                                language_at=now if language_at is None else language_at
+                            else:
+                                language_at=None
+                        if language_at is not None and language_change_ready(language_at,now,relay.last_speech):
+                            reconnect=True
+                            break
                         if relay.session_ready.is_set():
                             if relay.caption_revision!=caption_revision:
                                 caption_revision=relay.caption_revision
-                                if last_response and not relay.caption.startswith(last_response):
+                                if last_caption_id!=relay.caption_id:
                                     caption_key=uuid4().hex
-                                last_response=relay.caption
-                                self.show_caption(last_response,caption_key)
-                            if mode=='video':
-                                self.publish('camera','摄像头使用中')
-                            elif now-relay.last_speech<.65:
+                                last_caption_id=relay.caption_id
+                                self.show_caption(relay.caption,caption_key)
+                            if now-relay.last_speech<.85:
                                 self.publish('speaking')
+                            elif now-relay.last_heard<1.55:
+                                self.publish('hearing','听到你了')
+                            elif mode=='video':
+                                self.publish('camera','摄像头使用中')
                             else:
                                 self.publish('listening','我在听')
-                        if now-start>120 or (relay.session_ready.is_set() and now-max(start,relay.last_speech)>27):
+                        if now-start>120 or (relay.session_ready.is_set() and now-max(start,relay.last_speech,relay.last_heard)>27):
                             break
                         if now-start>12 and not relay.session_ready.is_set():
                             failed=True
@@ -627,3 +722,4 @@ class DesktopAssistant:
         if failed and self.audio_running():
             self.publish('error','语音连接未完成，可以再叫我一次')
             sleep(.8)
+        return reconnect and not failed

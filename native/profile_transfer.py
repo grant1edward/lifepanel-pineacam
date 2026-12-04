@@ -2,6 +2,7 @@
 
 from base64 import b64encode
 from hmac import compare_digest
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 import json
@@ -12,13 +13,16 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import RLock, Thread
 from time import time
+from urllib.parse import parse_qs, urlencode, urlsplit
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
 from board_profile import apply_payload
 from explore import HERE
 from import_profile import DOCUMENT_SUFFIXES, read_document
+from language import english_strings, translate
 from personal_status import load_identity, normalize_identity, save_identity, save_status
+from wake_words import load_wake_words, save_wake_words
 from profile_extract import profile_suggestions
 
 WHEEL=HERE/'vendor/qrcode-8.2-py3-none-any.whl'
@@ -53,13 +57,16 @@ class ProfileTransfer:
         host,port=self.server.server_address
         return f'http://{host}:{port}/profile'
 
-    def issue(self, kind):
+    def link(self, kind, language):
+        return self.url()+'?'+urlencode({'kind':kind,'lang':language})
+
+    def issue(self, kind, language='zh'):
         with self.lock:
             self.code=token_urlsafe(18)
             self.expires=time()+600
             self.complete=''
             self.pending_background=None
-            return self.url()+f'?kind={kind}#'+self.code
+            return self.link(kind,language)+'#'+self.code
 
     def validate(self,code):
         if not self.code or time()>self.expires or not code.isascii() or not compare_digest(self.code,code):
@@ -75,11 +82,18 @@ class ProfileTransfer:
             self.validate(code)
             return load_identity()
 
+    def read_wake(self,code):
+        with self.lock:
+            self.validate(code)
+            return load_wake_words()
+
     def save_text(self,code,kind,data):
         with self.lock:
             self.validate(code)
             if kind=='identity':
                 save_identity(data)
+            elif kind=='wake':
+                save_wake_words(data)
             else:
                 save_status(data.get('text'))
             self.code=''
@@ -139,6 +153,12 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self,status,body,content_type='application/json; charset=utf-8'):
+        if status >= 400 and self.headers.get('X-UI-Language')=='en' and 'error' in body:
+            original = body['error']
+            message = translate(original,'en')
+            if message == original:
+                message = 'Could not save the changes. Check the edit code and the information you entered.'
+            body = {'error':message}
         content=body if isinstance(body,bytes) else json.dumps(body,ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header('Content-Type',content_type)
@@ -151,10 +171,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_GET(self):
-        if self.path.split('?',1)[0]!='/profile':
+        url=urlsplit(self.path)
+        if url.path!='/profile':
             self.reply(404,{'error':'页面不存在'})
             return
-        self.reply(200,(HERE/'profile-upload.html').read_bytes(),'text/html; charset=utf-8')
+        page=(HERE/'profile-upload.html').read_text(encoding='utf-8')
+        if parse_qs(url.query).get('lang')==['en']:
+            markup, script = page.split('<script>',1)
+            markup = markup.replace('lang="zh-CN"','lang="en"')
+            messages = english_strings()
+            for source in sorted(messages, key=len, reverse=True):
+                markup = markup.replace(source,escape(messages[source],quote=True))
+            translations = json.dumps({key:messages[key] for key in messages if key in script},ensure_ascii=False)
+            page = markup+'<script>'+script.replace('/* editor translations */ {}',translations,1)
+        self.reply(200,page.encode('utf-8'),'text/html; charset=utf-8')
 
     def do_POST(self):
         try:
@@ -169,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(body)!=size:
                     raise ValueError('文件上传不完整，请重试。')
                 result=transfer.save_file(code,self.headers.get('X-Profile-Kind',''),self.headers.get('X-Extension',''),body)
-            elif self.path in ('/api/identity','/api/status-upload','/api/identity-read','/api/background-confirm'):
+            elif self.path in ('/api/identity','/api/status-upload','/api/identity-read','/api/background-confirm','/api/wake-read','/api/wake'):
                 if self.headers.get_content_type()!='application/json' or not 0<size<=4096:
                     raise ValueError('请求格式无效。')
                 data=json.loads(self.rfile.read(size))
@@ -177,6 +207,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('请求格式无效。')
                 if self.path=='/api/identity-read':
                     result=transfer.read_identity(code)
+                elif self.path=='/api/wake-read':
+                    result=transfer.read_wake(code)
+                elif self.path=='/api/wake':
+                    result=transfer.save_text(code,'wake',data)
                 elif self.path=='/api/background-confirm':
                     result=transfer.save_background(code,data)
                 else:

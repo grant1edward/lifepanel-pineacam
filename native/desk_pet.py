@@ -25,9 +25,11 @@ def portrait(size, mood='idle', phase=0):
         elif phase==7 and mood=='idle':
             draw.line((x-5,y,x+5,y),fill='#11141b',width=3)
         else:
-            shift=2 if mood=='listening' else 0
+            shift=2 if mood in ('listening','hearing') else 0
             draw.ellipse((x-6,y-6,x+6,y+6),fill='#050810')
             draw.ellipse((x-1+shift,y-4,x+3+shift,y),fill='#00e5cc')
+            if mood=='hearing':
+                draw.arc((x-7,y-11,x+6,y-3),200,342,fill='#681933',width=2)
     if mood=='speaking':
         height=(3,7,11,5,4,9,7,4)[phase]
         draw.ellipse((67,y+17-height//2,77,y+17+height//2),fill='#561114')
@@ -40,7 +42,7 @@ def animated_pet(size, now, greeting_started=None, mood='idle'):
     elapsed = now-greeting_started if greeting_started is not None else -1
     if 0 <= elapsed < 2:
         return greeting_frame(size, min(23, int(elapsed*12)))
-    speed = {'idle':4, 'listening':5, 'speaking':8}[mood]
+    speed = {'idle':4, 'listening':5, 'hearing':8, 'speaking':8}[mood]
     return portrait(size, mood, int(now*speed)%8)
 
 

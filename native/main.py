@@ -12,10 +12,13 @@ from secrets import token_urlsafe
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from time import monotonic
 
 from desktop import DesktopAssistant, GROUP_START, PANEL_READY
 from explore import EXPLORE_SCOPE, HERE, MODE_EXIT, STATE, VENDOR_APP, build_config, load_config, load_data
-from explore import state_update, temporary_config
+from explore import language_change_ready, state_update, temporary_config
+from guide_audio import GUIDE_AUDIO
+from language import load_preferences
 from life_memory import LifeMemory, start_memory_tools, tool_config
 from personal_status import load_identity, load_status
 from recent_context import RUNTIME, RecentContext
@@ -42,6 +45,25 @@ def expire_recent_notes(recent, stop):
         with suppress(sqlite3.Error):
             recent.purge()
         stop.wait(15)
+
+
+def wait_for_exploration(process, mode, preferences, relay):
+    changed_at=None
+    while True:
+        try:
+            return process.wait(timeout=.2),False
+        except subprocess.TimeoutExpired:
+            pass
+        current=load_preferences()
+        changed=current['voice']!=preferences['voice'] or (mode=='video' and current['interface']!=preferences['interface'])
+        if not changed:
+            changed_at=None
+            continue
+        now=monotonic()
+        if changed_at is None:
+            changed_at=now
+        if language_change_ready(changed_at,now,relay.last_speech if relay else 0):
+            return 0,True
 
 
 def main():
@@ -72,6 +94,7 @@ def main():
         recent = RecentContext()
         memory = LifeMemory()
         PANEL_READY.unlink(missing_ok=True)
+        GUIDE_AUDIO.unlink(missing_ok=True)
         GROUP_START.unlink(missing_ok=True)
         desktop = DesktopAssistant(memory,recent)
         sweeper_stop = Event()
@@ -79,18 +102,22 @@ def main():
         sweeper.start()
         note = ""
         resume = []
+        mode = None
         while not stopped:
-            process = subprocess.Popen([*panel, *resume, "--note", note], cwd=HERE)
-            mode = EXIT_MODE.get(process.wait())
-            if mode is None or stopped:
-                break
-            if not desktop.pause():
-                desktop.resume()
-                note = '桌面语音仍在退出，请稍后再试。'
+            if mode is None:
+                process = subprocess.Popen([*panel, *resume, "--note", note], cwd=HERE)
+                mode = EXIT_MODE.get(process.wait())
+                if mode is None or stopped:
+                    break
+                paused=desktop.pause()
                 resume = ['--resume-explore']
-                continue
-            resume = ['--resume-explore']
+                if not paused:
+                    desktop.resume()
+                    note = '桌面语音仍在退出，请稍后再试。'
+                    mode = None
+                    continue
             note = ""
+            switching=False
             config_path = None
             memory_server = None
             relay = None
@@ -102,31 +129,39 @@ def main():
                 memory_server = start_memory_tools(memory,secret,recent,desktop.family)
                 tools = tool_config(memory_server.server_port,secret,personal=desktop.family.personal)
                 base = load_config()
+                preferences = load_preferences()
                 config = build_config(base,load_data(),memory.history(limit=4),tools,mode=mode,
                                       personal_status=load_status(),personal_identity=load_identity(),
-                                      recent_notes=recent.recent(limit=8))
+                                      recent_notes=recent.recent(limit=8),language=preferences['voice'])
+                harness_runtime = TemporaryDirectory(prefix='harness-',dir=RUNTIME)
+                folder = Path(harness_runtime.name)
+                prepare_harness(folder,mode)
+                ready_file = folder/'session-ready'
                 try:
                     from playout import AudioRelay
 
-                    relay = AudioRelay(base,mode)
+                    relay = AudioRelay(base,mode,ready_file)
                     relay.start()
                     relay.configure(config)
                 except (ImportError,OSError,ValueError):
                     if relay is not None:
                         relay.close()
                         relay = None
+                    (folder/'direct-connection').touch(mode=0o600)
                 config_path = temporary_config(config)
-                env = {**os.environ, "O5_HARNESS_CONFIG": str(config_path)}
-                harness_runtime = TemporaryDirectory(prefix='harness-',dir=RUNTIME)
-                prepare_harness(Path(harness_runtime.name),mode)
+                env = {**os.environ, 'O5_HARNESS_CONFIG': str(config_path),
+                       'LIFEPANEL_INTERFACE_LANGUAGE': preferences['interface']}
                 command = [sys.executable,str(HERE/'video_runtime.py'),harness_runtime.name]
+                if mode=='audio':
+                    command.extend(('--lifepanel-voice-view',preferences['interface']))
                 state_update(f"explore starting {mode}")
                 exploring = True
                 # The vendor wrapper must run outside launcher.service. Otherwise it stops the launcher daemon.
                 process = subprocess.Popen(["systemd-run", "--scope", "--quiet", "--collect",
                                             "--property=TimeoutStopSec=3s", "--unit", EXPLORE_SCOPE, *command],
                                            cwd=str(VENDOR_APP.parent), env=env)
-                if process.wait():
+                exit_code,switching=wait_for_exploration(process,mode,preferences,relay)
+                if exit_code:
                     note = "探索已退出，请检查网络后重试。"
                 if relay is not None and relay.failed:
                     note = '这轮连接中断，请检查网络后重试。'
@@ -145,9 +180,12 @@ def main():
                     config_path.unlink(missing_ok=True)
                 if harness_runtime is not None:
                     harness_runtime.cleanup()
-                desktop.resume()
-                state_update("explore returned")
+                if not switching:
+                    desktop.resume()
+                    mode = None
+                state_update("explore switching language" if switching else "explore returned")
         desktop.close()
+        GUIDE_AUDIO.unlink(missing_ok=True)
         state_update("closed")
         sweeper_stop.set()
     return 0

@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LifePanel 我的档案</title>
 <style>
-body{font:16px/1.55 system-ui,sans-serif;color:#17324d;background:#e7f1fa;margin:0}
+body{font:16px/1.55 system-ui,sans-serif;color:#1d254b;background:radial-gradient(ellipse at top right,#f2dffe,transparent 55%),radial-gradient(ellipse at bottom right,#b4eaeb,transparent 60%),#dbe6f9;background-attachment:fixed;margin:0}
 main{padding:24px 18px;max-width:520px;margin:auto}
-form{background:#fafdff;padding:18px;border:1px solid #b9cde0;border-radius:14px}
+form{background:rgba(250,253,255,.76);backdrop-filter:blur(16px);padding:18px;border:1px solid rgba(255,255,255,.92);border-radius:18px;box-shadow:0 8px 28px rgba(66,73,149,.10)}
 h1,p{margin:0 0 14px}label{display:block;margin:0 0 13px}
 input,textarea,select,button{display:block;font:inherit;padding:9px;border:1px solid #a4bed6;border-radius:8px;box-sizing:border-box}
 input,textarea,select{width:100%;color:inherit;background:white}textarea{resize:vertical}
-button{background:#285887;color:white}button:disabled{opacity:.65}
+button{background:#424995;color:white}button:disabled{opacity:.65}
 #status{margin:14px 0 0;min-height:1.5em}small{color:#456179}
 #review-row{padding:12px;margin:0 0 16px;background:#e7f1fa;border-radius:8px}
 #review-row ul{padding-left:21px;margin:7px 0 12px}
@@ -19,8 +19,8 @@ button{background:#285887;color:white}button:disabled{opacity:.65}
 </style>
 </head>
 <body><main>
-<h1>我的档案</h1>
-<p>资料保存在这台松果 CAM，下次探索会把相关背景作为对话参考。</p>
+<h1 id="editor-title">我的档案</h1>
+<p id="editor-intro">资料保存在这台松果 CAM，下次探索会把相关背景作为对话参考。</p>
 <form id="form">
   <label id="code-row">板上显示的编辑码<input id="code" maxlength="40" autocapitalize="off" autocomplete="off"></label>
   <label>资料类别<select id="kind">
@@ -28,6 +28,7 @@ button{background:#285887;color:white}button:disabled{opacity:.65}
     <option value="background">个人背景</option>
     <option value="recent">我的近况文档</option>
     <option value="status">当前状态</option>
+    <option value="wake">唤醒词</option>
   </select></label>
   <div id="review-row" hidden>
     <p id="review-heading"></p><ul id="suggestions"></ul>
@@ -50,16 +51,23 @@ button{background:#285887;color:white}button:disabled{opacity:.65}
   <div id="text-row" hidden>
     <label>现在的状态<input id="current" maxlength="120" placeholder="例如：今天有点累，想早点休息"></label>
   </div>
+  <div id="wake-row" hidden>
+    <label>中文唤醒词<input id="wake-zh" maxlength="10" placeholder="小龙虾"></label>
+    <label>英文唤醒词<input id="wake-en" maxlength="40" placeholder="OpenClaw"></label>
+    <p><small>中文写汉字，英文可用常见单词。留空可恢复默认唤醒词。</small></p>
+  </div>
   <button id="submit" type="submit">保存到板子</button>
   <button class="secondary" type="submit" id="document-only" formnovalidate hidden>仅保存背景文档</button>
   <p id="status" role="status"></p>
 </form>
 </main><script>
 const $ = id => document.getElementById(id);
+const messages = /* editor translations */ {};
+const t = label => messages[label] ?? label;
 const fragment = location.hash.slice(1);
 const requestedKind = new URLSearchParams(location.search).get('kind');
 const fields = ['name','age','profession','city','interests','focus','preference'];
-const labels = ['姓名','年龄','职业','所在城市','兴趣爱好','近期在忙','沟通偏好'];
+const labels = ['姓名','年龄','职业','所在城市','兴趣爱好','近期在忙','沟通偏好'].map(t);
 const editor = $('kind');
 const editCode = () => fragment || $('code').value.trim();
 let loadedCode = '';
@@ -69,7 +77,7 @@ $('code-row').hidden = Boolean(fragment);
 if ([...editor.options].some(option => option.value === requestedKind)) editor.value = requestedKind;
 
 async function send(target, code, body, extraHeaders = {'Content-Type':'application/json'}) {
-  const response = await fetch(target, {method:'POST', headers:{'X-Upload':code,...extraHeaders}, body});
+  const response = await fetch(target, {method:'POST', headers:{'X-Upload':code,'X-UI-Language':document.documentElement.lang,...extraHeaders}, body});
   const data = await response.json();
   if (!response.ok) throw Error(data.error);
   return data;
@@ -78,19 +86,28 @@ async function send(target, code, body, extraHeaders = {'Content-Type':'applicat
 async function updateKind() {
   const kind = editor.value;
   const code = editCode();
-  const identity = kind === 'identity', status = kind === 'status';
+  const identity = kind === 'identity', status = kind === 'status', wake = kind === 'wake';
+  $('editor-title').textContent = t(wake ? '唤醒词' : '我的档案');
+  $('editor-intro').textContent = t(wake ? '更改后可以用任一唤醒词叫小龙虾。' : '资料保存在这台松果 CAM，下次探索会把相关背景作为对话参考。');
   $('identity-row').hidden = !identity;
-  $('file-row').hidden = identity || status;
-  $('document').required = !identity && !status;
+  $('file-row').hidden = identity || status || wake;
+  $('document').required = !identity && !status && !wake;
   $('text-row').hidden = !status;
+  $('wake-row').hidden = !wake;
   $('current').required = status;
-  $('submit').textContent = kind === 'background' ? '识别并预览档案' : '保存到板子';
-  if (!identity || !code || code === loadedCode || finished) return;
+  $('submit').textContent = t(kind === 'background' ? '识别并预览档案' : '保存到板子');
+  const loadKey = kind+'|'+code;
+  if ((!identity && !wake) || !code || loadKey === loadedCode || finished) return;
   $('submit').disabled = true;
   try {
-    const data = await send('/api/identity-read', code, '{}');
-    for (const field of fields) $(field).value = data[field] ?? '';
-    loadedCode = code;
+    const data = await send(wake ? '/api/wake-read' : '/api/identity-read', code, '{}');
+    if (wake) {
+      $('wake-zh').value = data.zh ?? '';
+      $('wake-en').value = data.en ?? '';
+    } else {
+      for (const field of fields) $(field).value = data[field] ?? '';
+    }
+    loadedCode = loadKey;
     $('status').textContent = '';
   } catch (error) {
     $('status').textContent = error.message;
@@ -104,7 +121,7 @@ updateKind();
 
 function showReview(data) {
   draft = data.suggested;
-  $('review-heading').textContent = '已读到 '+data.chars+' 字。核对识别字段后，背景文档会随档案一起保存。';
+  $('review-heading').textContent = t('已读到 {count} 字。核对识别字段后，背景文档会随档案一起保存。').replace('{count}', data.chars);
   const list = $('suggestions');
   list.replaceChildren();
   for (const [i,field] of fields.entries()) {
@@ -115,7 +132,7 @@ function showReview(data) {
       list.append(entry);
     }
   }
-  if (!list.children.length) $('review-heading').textContent += ' 文档中没有明确的档案字段，可以直接保存背景。';
+  if (!list.children.length) $('review-heading').textContent += t(' 文档中没有明确的档案字段，可以直接保存背景。');
   $('use-suggestions').hidden = !list.children.length;
   $('identity-row').hidden = false;
   $('review-row').hidden = false;
@@ -125,7 +142,7 @@ function showReview(data) {
   $('document-only').disabled = false;
   editor.disabled = true;
   $('code').readOnly = true;
-  $('submit').textContent = '保存背景和档案';
+  $('submit').textContent = t('保存背景和档案');
   $('submit').disabled = false;
   $('status').textContent = '';
 }
@@ -143,12 +160,12 @@ $('form').addEventListener('submit', async event => {
   event.preventDefault();
   if (finished) return;
   const code = editCode();
-  if (!code) { $('status').textContent = '请输入板上显示的编辑码。'; return; }
+  if (!code) { $('status').textContent = t('请输入板上显示的编辑码。'); return; }
   const kind = editor.value;
   const file = $('document').files[0];
   $('submit').disabled = true;
   $('document-only').disabled = true;
-  $('status').textContent = '正在保存…';
+  $('status').textContent = t('正在保存…');
   try {
     if (draft !== null) {
       const payload = event.submitter?.id === 'document-only' ? {} : {identity:identityFields()};
@@ -157,17 +174,19 @@ $('form').addEventListener('submit', async event => {
       await send('/api/identity', code, JSON.stringify(identityFields()));
     } else if (kind === 'status') {
       await send('/api/status-upload', code, JSON.stringify({text:$('current').value}));
+    } else if (kind === 'wake') {
+      await send('/api/wake', code, JSON.stringify({zh:$('wake-zh').value,en:$('wake-en').value}));
     } else {
       const suffix = file?.name.match(/\.[^.]+$/)?.[0].toLowerCase();
       if (!['.docx','.pdf','.txt','.md'].includes(suffix) || file.size > 4*1024*1024) {
-        throw Error('请选择 4 MB 以内的 PDF、Word、TXT 或 Markdown 文件。');
+        throw Error(t('请选择 4 MB 以内的 PDF、Word、TXT 或 Markdown 文件。'));
       }
       const result = await send('/api/profile', code, file, {'Content-Type':'application/octet-stream','X-Profile-Kind':kind,'X-Extension':suffix});
       if (result.needs_review) { showReview(result); return; }
     }
     finished = true;
-    $('status').textContent = '已经保存。可以回到松果 CAM 查看。';
-    history.replaceState(null, '', location.pathname);
+    $('status').textContent = t('已经保存。可以回到松果 CAM 查看。');
+    history.replaceState(null, '', location.pathname + location.search);
   } catch (error) {
     $('status').textContent = error.message;
     $('submit').disabled = false;
