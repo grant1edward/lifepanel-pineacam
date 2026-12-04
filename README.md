@@ -1,5 +1,7 @@
 # LifePanel 松果 CAM
 
+**LifePanel，你的人生面板。** 了解你，也了解你的家人。一个能陪你探索世界，也能帮你陪伴家人的 Personal Agent。
+
 LifePanel 让松果 CAM 成为一位能用语音和镜头交流、能在不同模式间接着聊，并能替你了解家人近况的个人助手。
 
 **LifePanel for PineaCAM is a personal assistant that speaks, sees on request, carries recent context across modes, and can ask family agents for updates.**
