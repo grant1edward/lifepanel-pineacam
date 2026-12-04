@@ -4,6 +4,12 @@ LifePanel 让松果 CAM 成为一位能用语音和镜头交流、能在不同�
 
 **LifePanel for PineaCAM is a personal assistant that speaks, sees on request, carries recent context across modes, and can ask family agents for updates.**
 
+## OpenClaw 接入预览
+
+这个分支对应 0.9.6，在实机上使用电脑的 OpenClaw Gateway 调用个人、爸爸和妈妈三个 Agent。松果负责音视频和 MAP 设备授权。
+
+[查看完整接入方式与实测结果](OPENCLAW.md)。
+
 ## 评委体验
 
 1. 在 LifePanel 首页点悬浮小龙虾，对它说「今晚要修蓝色收音机，只有二十五分钟」。
@@ -18,16 +24,16 @@ LifePanel 让松果 CAM 成为一位能用语音和镜头交流、能在不同�
 ## 安装与构建
 
 - 硬件使用松果 CAM，机上需有已绑定 MAP 的 MiniCPM-O Harness，并能访问互联网。实机验证使用预装的 Harness 1.1.3。
-- 下载 [v0.9.5 安装包](https://github.com/grant1edward/lifepanel-pineacam/releases/tag/v0.9.5) 到电脑。按下方命令传给设备并安装，把 `BOARD_IP` 换成设备地址，在 `scp` 提示时使用该设备自己的 SSH 凭据。装好后从松果首页打开 LifePanel。
+- 下载 [v0.9.5 安装包](https://github.com/grant1edward/lifepanel-pineacam/releases/tag/v0.9.6-openclaw) 到电脑。按下方命令传给设备并安装，把 `BOARD_IP` 换成设备地址，在 `scp` 提示时使用该设备自己的 SSH 凭据。装好后从松果首页打开 LifePanel。
 - 本地运行 `python build-package.py` 可重新构建 Maix App Store 格式的 ZIP。`native/demo.json` 已随源码提供。
 - 要使用内置家庭示例，安装后在板上运行 `mkdir -p "$HOME/.local/state/lifepanel-cam"` 与 `touch "$HOME/.local/state/lifepanel-cam/desktop-family-demo"`。应用只在该标记存在、且尚无 `family-gateway.json` 时启用内置角色。
 
 ```sh
-scp lifepanel_cam_v0.9.5.zip root@BOARD_IP:/tmp/
-ssh root@BOARD_IP 'app_store_cli install /tmp/lifepanel_cam_v0.9.5.zip'
+scp lifepanel_cam_v0.9.6.zip root@BOARD_IP:/tmp/
+ssh root@BOARD_IP 'app_store_cli install /tmp/lifepanel_cam_v0.9.6.zip'
 ```
 
-安装包 SHA-256 为 `991436bb00fe73bcfb896ccf8f2ee766df27ebbb4e54625735f47a0234f049bb`。
+安装包 SHA-256 为 `1a7de3e28e074032ee60ebeaa6423bbdb74e74c2487962c8b9b5f40dc6c076ea`。
 
 ## 实现
 

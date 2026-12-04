@@ -1,7 +1,7 @@
 id: lifepanel_cam
 name: LifePanel
 name[zh]: LifePanel
-version: 0.9.5
+version: 0.9.6
 author: LifePanel
 icon: icon.png
 desc: Personal dashboard, family pre-talk, and live exploration

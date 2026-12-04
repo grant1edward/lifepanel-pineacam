@@ -102,7 +102,8 @@ class MemoryHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = '/' + self.server.secret
         action=self.path.removeprefix(path+'/')
-        routes={'record','history','status','recent-remember','recent-read','family','family-reply','family-chat'}
+        routes={'record','history','status','recent-remember','recent-read','family','family-reply','family-chat',
+                'personal-agent','personal-reply'}
         if self.server.desktop is not None:
             routes.add('camera')
         if not self.path.startswith(path+'/') or action not in routes:
@@ -123,6 +124,11 @@ class MemoryHandler(BaseHTTPRequestHandler):
                 result=self.server.family.latest(payload.get('role','parents'))
             elif action=='family-chat':
                 result=self.server.family.chat()
+            elif action=='personal-agent':
+                wait=0 if self.server.desktop is not None else 4.5
+                result=self.server.family.ask_personal(payload.get('question'),self.server.recent_context,wait)
+            elif action=='personal-reply':
+                result=self.server.family.personal_reply()
             elif action=='camera':
                 result=self.server.desktop.camera_tool(payload)
             elif action=='record':
@@ -164,7 +170,7 @@ def start_memory_tools(memory, secret, recent_context, family, desktop=None):
     return server
 
 
-def tool_config(host, secret, desktop=False):
+def tool_config(host, secret, desktop=False, personal=False):
     base = f'http://127.0.0.1:{host}/{secret}'
     def tool(name, path, description, properties, required):
         return {'name':name,'url':base+'/'+path,'description':description,
@@ -201,6 +207,13 @@ def tool_config(host, secret, desktop=False):
         tool('get_family_reply','family-reply','在用户问家人有没有回信、或者切换模式后追问之前的家庭答复时，读取最近一次代问的结果，不重复发新的请求。',{'role':roles},[]),
         tool('get_family_chat','family-chat','在用户问家庭群里刚才聊了什么、提到哪些安排时读取最近群消息。新问家人的近况用 ask_family_agent。',{},[]),
     ]
+    if personal:
+        result += [
+            tool('ask_personal_agent','personal-agent','请 OpenClaw 小龙虾个人 Agent 处理明确交办的问题，例如定计划、梳理思路或给个结合近况的建议。直接转述 reply，pending 表示正在处理。',{
+                'question':{'type':'string','maxLength':200,'description':'这一次用户实际想解决的问题。不要把档案、记忆或其他人的私聊加进问题。'},
+            },['question']),
+            tool('get_personal_agent_reply','personal-reply','读取刚才交给个人 Agent 的最新答复，不重复发起任务。',{},[]),
+        ]
     if desktop:
         result.append(
             tool('use_desktop_camera','camera','用户让你看眼前的东西、辨认物品、颜色、文字或动作时，用 snapshot 取一张画面。要求持续用摄像头聊天时用 explore。结果随后播报。',{
