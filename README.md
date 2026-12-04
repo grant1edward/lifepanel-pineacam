@@ -4,6 +4,10 @@ LifePanel 让松果 CAM 成为一位能用语音和镜头交流、能在不同�
 
 **LifePanel for PineaCAM is a personal assistant that speaks, sees on request, carries recent context across modes, and can ask family agents for updates.**
 
+## OpenClaw 真机预览
+
+[0.9.6 预览安装包](https://github.com/grant1edward/lifepanel-pineacam/releases/tag/v0.9.6-openclaw) · [接入源码、启动方法与真机验证](https://github.com/grant1edward/lifepanel-pineacam/blob/openclaw-preview/OPENCLAW.md)
+
 ## 评委体验
 
 1. 在 LifePanel 首页点悬浮小龙虾，对它说「今晚要修蓝色收音机，只有二十五分钟」。
