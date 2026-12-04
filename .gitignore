@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.env
+*.sqlite3*
+*.key
+*.pem
+family-gateway.json
+personal-status.json
+identity.json
+o5_config.json
+release/
