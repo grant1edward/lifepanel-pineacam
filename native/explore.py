@@ -112,6 +112,12 @@ def build_config(base, dashboard, history=(), tools=(), mode='video', personal_s
         )
         if desktop:
             input_rule += '还在等待的家人回复会在桌面稍后播报。'
+    if any(entry['name']=='ask_personal_agent' for entry in tools):
+        input_rule += (
+            '本人请求你制定计划、整理思路、结合近况做取舍，或点名请小龙虾个人 Agent 处理一件事时，用 ask_personal_agent。'
+            '只转达这次的问题，不在问题里附加档案、私聊或记忆。返回 reply 就直接转述，pending 就说在处理。'
+            '若追问个人 Agent 的答复，用 get_personal_agent_reply。家人近况仍用 ask_family_agent，普通聊天继续实时回复。'
+        )
     if desktop:
         if mode=='audio':
             input_rule += ('本人让你看眼前的东西、辨认镜头里的人或物、颜色、文字或动作时，先调用 use_desktop_camera 的 snapshot。'

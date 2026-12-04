@@ -103,42 +103,60 @@ class FamilyLink:
         self.jobs = {}
         self.paired = []
         self.demo = False
+        self.backend = ''
+        self.personal = False
+        self.share_recent = False
+        self.sample_family = False
         self.settings = None
         self.active = True
         self.thread = Thread(target=self.run,daemon=True)
         self.thread.start()
 
-    def request(self, method, path, payload=None):
+    def request(self, method, path, payload=None, timeout=2):
         data = json.dumps(payload,ensure_ascii=False).encode() if payload is not None else None
         settings = self.settings
         request = Request(settings['url']+path,data=data,method=method,headers={
             'Authorization':'Bearer '+settings['token'],'Content-Type':'application/json',
         })
-        with urlopen(request,timeout=2) as response:
+        with urlopen(request,timeout=timeout) as response:
             return json.load(response)
 
     def refresh(self):
         if FAMILY_DEMO.exists() and not SETTINGS.exists():
-            with self.lock:
-                self.demo=True
-                self.paired=list(FAMILY_NAMES)
+            self.use_sample_roles(True)
             return
+        fallback=False
         try:
             raw=json.loads(SETTINGS.read_text(encoding='utf-8'))
+            if not isinstance(raw,dict):
+                raise ValueError('invalid family bridge settings')
+            fallback=raw.get('fallback_demo') is True and FAMILY_DEMO.exists()
             url=urlsplit(raw['url'])
             if url.scheme not in ('http','https') or not url.hostname or url.username or url.query or url.fragment:
                 raise ValueError('invalid family bridge')
             if url.scheme=='http' and url.hostname not in ('127.0.0.1','localhost','::1'):
                 raise ValueError('cleartext family bridge must use a loopback tunnel')
             self.settings={'url':raw['url'].rstrip('/'),'token':raw['token']}
-            agents=self.request('GET','/health').get('agents',[])
+            health=self.request('GET','/health',timeout=3.5)
+            agents=health.get('agents',[])
             with self.lock:
                 self.demo=False
                 self.paired=[agent for agent in FAMILY_NAMES if agent in agents]
+                self.backend='openclaw' if health.get('backend')=='openclaw' else ''
+                self.personal=self.backend=='openclaw' and health.get('personal') is True
+                self.share_recent=self.personal and raw.get('share_recent') is True
+                self.sample_family=self.backend=='openclaw' and raw.get('sample_family') is True
         except (OSError,ValueError,KeyError,TypeError):
-            with self.lock:
-                self.demo=False
-                self.paired=[]
+            self.use_sample_roles(fallback)
+
+    def use_sample_roles(self, enabled):
+        with self.lock:
+            self.demo=enabled
+            self.paired=list(FAMILY_NAMES) if enabled else []
+            self.backend='demo' if enabled else ''
+            self.personal=False
+            self.share_recent=False
+            self.sample_family=False
 
     def submit(self, role, question, wait=0):
         if not isinstance(question,str) or not question.strip() or len(question)>200:
@@ -165,17 +183,21 @@ class FamilyLink:
         state=next((value for value in ('pending','done','failed') if value in states),'unavailable')
         return {'ok':bool(results),'state':state,'members':results,'unavailable':unavailable}
 
-    def enqueue(self, role, question):
-        if role not in self.paired:
+    def enqueue(self, role, question, context=''):
+        if role=='owner' and not self.personal:
+            return None,'OpenClaw 个人助手暂不可用。'
+        if role!='owner' and role not in self.paired:
             return None,FAMILY_NAMES[role]+'的 Agent 还没有连接。'
         now=monotonic()
         for job in self.jobs.values():
-            if (job['role'],job['question'])==(role,question) and (job['state']=='pending' or now-job['time']<90):
+            if (job['role'],job['question'],job.get('context',''))==(role,question,context) and (job['state']=='pending' or now-job['time']<90):
                 return job,None
         if sum(job['state']=='pending' for job in self.jobs.values())>=6:
             return None,'还有家庭任务在等待，请稍后再试。'
         key=uuid4().hex
         job={'id':key,'role':role,'question':question,'state':'pending','time':now,'demo':self.demo,'announced':False}
+        if context:
+            job['context']=context
         self.jobs[key]=job
         self.incoming.put_nowait(key)
         return job,None
@@ -183,7 +205,7 @@ class FamilyLink:
     @staticmethod
     def spoken_reply(job):
         text=job['reply']
-        if job['state']=='done':
+        if job['state']=='done' and job['role']!='owner':
             role=job['role']
             if text.startswith('我'):
                 text=('她' if role=='mom' else '他')+text[1:]
@@ -209,9 +231,28 @@ class FamilyLink:
                     members[member]=self.tool_result(job)
         return {'ok':True,'members':members}
 
+    def ask_personal(self, question, recent, wait):
+        if not isinstance(question,str) or not question.strip() or len(question)>200:
+            return {'ok':False,'error':'请说清楚想请小龙虾处理的问题。'}
+        with self.lock:
+            share=self.share_recent
+        context='\n'.join(note['text'] for note in recent.recent(limit=3))[:500] if share else ''
+        with self.changed:
+            job,error=self.enqueue('owner',' '.join(question.split()),context if self.share_recent else '')
+            if job is None:
+                return {'ok':False,'error':error}
+            if wait:
+                self.changed.wait_for(lambda:job['state']!='pending',timeout=wait)
+            return self.tool_result(job)
+
+    def personal_reply(self):
+        with self.lock:
+            job=next((job for job in reversed(self.jobs.values()) if job['role']=='owner'),None)
+            return self.tool_result(job) if job else {'ok':True,'state':'empty'}
+
     def chat(self):
         with self.lock:
-            demo=self.demo
+            demo=self.demo or self.sample_family
         messages=[{'speaker':FAMILY_NAMES.get(role,'我的小龙虾'),'text':text}
                   for _,role,_,text in demo_group()[-8:]] if demo else []
         return {'ok':True,'messages':messages}
@@ -230,8 +271,9 @@ class FamilyLink:
 
     def snapshot(self):
         with self.lock:
-            jobs=list(self.jobs.values())[-6:]
-            return ([{k:v for k,v in job.items() if k not in ('time','announced')} for job in jobs],list(self.paired),self.demo)
+            jobs=[job for job in self.jobs.values() if job['role'] in FAMILY_NAMES][-6:]
+            return ([{k:v for k,v in job.items() if k not in ('time','announced')} for job in jobs],
+                    list(self.paired),self.demo or self.sample_family)
 
     def run(self):
         pending={}
@@ -256,11 +298,13 @@ class FamilyLink:
                             continue
                         response={'state':'done','reply':demo_family_reply(job['role'],job['question'])}
                     elif elapsed>180:
-                        response={'state':'failed','error':'暂时没收到'+FAMILY_NAMES[job['role']]+'的回复。'}
+                        response={'state':'failed','error':'暂时没收到'+FAMILY_NAMES.get(job['role'],'个人助手')+'的回复。'}
                     elif accepted:
                         response=self.request('GET','/jobs/'+key)
                     else:
                         payload={field:job[field] for field in ('id','role','question')}
+                        if job.get('context'):
+                            payload['context']=job['context']
                         response=self.request('POST','/jobs',payload)
                         pending[key]=True
                 except HTTPError as error:
@@ -307,7 +351,8 @@ class DesktopAssistant:
     def publish(self, state, message=''):
         jobs,paired,demo=self.family.snapshot()
         visible=self.caption if monotonic()-self.caption_at<35 else ''
-        value={'state':state,'message':message,'enabled':self.enabled,'jobs':jobs,'paired':paired,'family_demo':demo}
+        value={'state':state,'message':message,'enabled':self.enabled,'jobs':jobs,'paired':paired,'family_demo':demo,
+               'agent_backend':self.family.backend}
         value.update(caption=visible,caption_id=self.caption_id,playback=self.last_playback)
         if value!=self.last_ui:
             save_value(UI,value)
@@ -515,7 +560,7 @@ class DesktopAssistant:
             server=start_memory_tools(self.memory,secret,self.recent,self.family,desktop=self)
             base=load_config()
             config=build_config(base,load_data(),self.memory.history(limit=4),
-                tool_config(server.server_port,secret,desktop=True),mode=mode,
+                tool_config(server.server_port,secret,desktop=True,personal=self.family.personal),mode=mode,
                 personal_status=load_status(),personal_identity=load_identity(),recent_notes=self.recent.recent(limit=8),
                 desktop=True)
             relay=AudioRelay(base,mode)

@@ -493,7 +493,8 @@ class Panel:
     def home(self):
         desktop=read_desktop()
         jobs=desktop.get('jobs',[])
-        self.heading('家庭','爸爸、妈妈和我的小龙虾')
+        subtitle='爸爸、妈妈和我的小龙虾 · OpenClaw 已连接' if desktop.get('agent_backend')=='openclaw' else '爸爸、妈妈和我的小龙虾'
+        self.heading('家庭',subtitle)
         for index,(key,label) in enumerate((('chat','家庭群'),('questions','代问记录'))):
             x=20+index*130
             self.button((x,98,x+120,136),label,('family_view',key),key==self.family_view,17)

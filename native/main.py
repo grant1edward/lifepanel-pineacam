@@ -100,7 +100,7 @@ def main():
                     raise FileNotFoundError(VENDOR_APP)
                 secret = token_urlsafe(18)
                 memory_server = start_memory_tools(memory,secret,recent,desktop.family)
-                tools = tool_config(memory_server.server_port,secret)
+                tools = tool_config(memory_server.server_port,secret,personal=desktop.family.personal)
                 base = load_config()
                 config = build_config(base,load_data(),memory.history(limit=4),tools,mode=mode,
                                       personal_status=load_status(),personal_identity=load_identity(),
